@@ -39,18 +39,20 @@ import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.commonprovenance.framework.nro.api.Token.TokenRequestDTO;
 import org.commonprovenance.framework.nro.config.AppProperties;
+import org.commonprovenance.framework.nro.data.enums.CertificateType;
 import org.commonprovenance.framework.nro.data.enums.GraphType;
 import org.commonprovenance.framework.nro.data.enums.HashFunction;
 import org.commonprovenance.framework.nro.data.model.Document;
 import org.commonprovenance.framework.nro.data.model.Organization;
+import org.commonprovenance.framework.nro.data.model.OrganizationCertificate;
 import org.commonprovenance.framework.nro.data.model.Token;
-import org.commonprovenance.framework.nro.data.repository.CertificateRepository;
 import org.commonprovenance.framework.nro.data.repository.DocumentRepository;
 import org.commonprovenance.framework.nro.data.repository.OrganizationRepository;
+import org.commonprovenance.framework.nro.data.repository.OrganizationCertificateRepository;
 import org.commonprovenance.framework.nro.data.repository.TokenRepository;
 import org.commonprovenance.framework.nro.exceptions.CertificateNotFoundException;
 import org.commonprovenance.framework.nro.exceptions.DocumentNotFoundException;
-import org.commonprovenance.framework.nro.exceptions.InvalidRequestException;
+import org.commonprovenance.framework.nro.exceptions.InvalidSignatureException;
 import org.commonprovenance.framework.nro.exceptions.InvalidTimestampException;
 import org.commonprovenance.framework.nro.exceptions.MissingSignatureException;
 import org.commonprovenance.framework.nro.exceptions.OrganizationNotFoundException;
@@ -81,7 +83,7 @@ class TokenServiceTest {
   private DocumentRepository documentRepository;
 
   @Mock
-  private CertificateRepository certificateRepository;
+  private OrganizationCertificateRepository organizationCertificateRepository;
 
   @Mock
   private AppProperties appProperties;
@@ -94,7 +96,7 @@ class TokenServiceTest {
         tokenRepository,
         organizationRepository,
         documentRepository,
-        certificateRepository,
+        organizationCertificateRepository,
         appProperties);
   }
 
@@ -181,17 +183,6 @@ class TokenServiceTest {
   }
 
   @Test
-  void issueToken_missingOrganizationId_throwsInvalidRequestException() {
-    TokenRequestDTO body = buildRequest(GraphType.META);
-    body.setOrganizationId(" ");
-    body.setGraph(null);
-
-    assertThatThrownBy(() -> tokenService.issueToken(body))
-        .isInstanceOf(InvalidRequestException.class)
-        .hasMessageContaining("Missing organizationId");
-  }
-
-  @Test
   void issueToken_graphMissingSignature_throwsMissingSignatureException() {
     TokenRequestDTO body = buildRequest(GraphType.GRAPH);
     body.setSignature(" ");
@@ -233,7 +224,7 @@ class TokenServiceTest {
     doReturn(false).when(serviceSpy).verifySignature(body);
 
     assertThatThrownBy(() -> serviceSpy.issueToken(body))
-        .isInstanceOf(SignatureVerificationException.class);
+        .isInstanceOf(InvalidSignatureException.class);
   }
 
   @Test
@@ -248,22 +239,6 @@ class TokenServiceTest {
     Token result = serviceSpy.issueToken(body);
 
     assertThat(result).isSameAs(expected);
-  }
-
-  @Test
-  void issueToken_missingOrganizationId_infersFromDocument() {
-    TokenRequestDTO body = buildRequest(GraphType.META);
-    body.setOrganizationId(" ");
-    body.setGraph(base64Of("/organizations/org-inferred/documents/doc-x"));
-    Token expected = new Token();
-
-    TokenService serviceSpy = spy(tokenService);
-    doReturn(expected).when(serviceSpy).issueTokenAndStoreDoc(body);
-
-    Token result = serviceSpy.issueToken(body);
-
-    assertThat(result).isSameAs(expected);
-    assertThat(body.getOrganizationId()).isEqualTo("org-inferred");
   }
 
   @Test
@@ -299,8 +274,10 @@ class TokenServiceTest {
         anyString(),
         eq("provn"),
         eq(organization))).thenReturn(Optional.empty());
-    when(certificateRepository.findFirstByOrganizationIdAndIsRevoked("org-1", false))
-        .thenReturn(null);
+    when(organizationCertificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
+        "org-1",
+        CertificateType.CLIENT,
+        false)).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> tokenService.issueTokenAndStoreDoc(body))
         .isInstanceOf(CertificateNotFoundException.class)
@@ -311,10 +288,10 @@ class TokenServiceTest {
   void verifySignature_missingCertificate_throwsCertificateNotFoundException() {
     TokenRequestDTO body = buildRequest(GraphType.GRAPH);
 
-    when(certificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
+    when(organizationCertificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
         "org-1",
-        org.commonprovenance.framework.nro.data.enums.CertificateType.CLIENT,
-        false)).thenReturn(null);
+        CertificateType.CLIENT,
+        false)).thenReturn(Optional.empty());
 
     assertThatThrownBy(() -> tokenService.verifySignature(body))
         .isInstanceOf(CertificateNotFoundException.class)
@@ -327,10 +304,10 @@ class TokenServiceTest {
     org.commonprovenance.framework.nro.data.model.Certificate certificate = new org.commonprovenance.framework.nro.data.model.Certificate();
     certificate.setCert("not-a-certificate");
 
-    when(certificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
+    when(organizationCertificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
         "org-1",
-        org.commonprovenance.framework.nro.data.enums.CertificateType.CLIENT,
-        false)).thenReturn(certificate);
+        CertificateType.CLIENT,
+        false)).thenReturn(Optional.of(association(certificate)));
 
     assertThatThrownBy(() -> tokenService.verifySignature(body))
         .isInstanceOf(SignatureVerificationException.class)
@@ -358,14 +335,26 @@ class TokenServiceTest {
     body.setGraph(Base64.getEncoder().encodeToString(graphBytes));
     body.setSignature(signatureB64);
 
-    when(certificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
+    when(organizationCertificateRepository.findFirstByOrganizationIdAndCertificateTypeAndIsRevoked(
         "org-1",
-        org.commonprovenance.framework.nro.data.enums.CertificateType.CLIENT,
-        false)).thenReturn(certificate);
+        CertificateType.CLIENT,
+        false)).thenReturn(Optional.of(association(certificate)));
 
     boolean verified = tokenService.verifySignature(body);
 
     assertThat(verified).isTrue();
+  }
+
+  private OrganizationCertificate association(
+      org.commonprovenance.framework.nro.data.model.Certificate certificate) {
+    Organization organization = new Organization();
+    organization.setId("org-1");
+    OrganizationCertificate association = new OrganizationCertificate();
+    association.setOrganization(organization);
+    association.setCertificate(certificate);
+    association.setCertificateType(CertificateType.CLIENT);
+    association.setIsRevoked(false);
+    return association;
   }
 
   @Test

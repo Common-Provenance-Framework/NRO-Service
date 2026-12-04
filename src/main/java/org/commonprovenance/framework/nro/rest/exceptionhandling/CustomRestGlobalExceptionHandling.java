@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import org.commonprovenance.framework.nro.exceptions.CertificateNotFoundException;
 import org.commonprovenance.framework.nro.exceptions.CertificateVerificationException;
 import org.commonprovenance.framework.nro.exceptions.DocumentNotFoundException;
+import org.commonprovenance.framework.nro.exceptions.InvalidSignatureException;
 import org.commonprovenance.framework.nro.exceptions.InvalidTimestampException;
 import org.commonprovenance.framework.nro.exceptions.MissingSignatureException;
 import org.commonprovenance.framework.nro.exceptions.OrganizationAlreadyExistsException;
@@ -13,16 +14,18 @@ import org.commonprovenance.framework.nro.exceptions.OrganizationIdMismatchExcep
 import org.commonprovenance.framework.nro.exceptions.OrganizationNotFoundException;
 import org.commonprovenance.framework.nro.exceptions.SignatureVerificationException;
 import org.commonprovenance.framework.nro.exceptions.TokenAlreadyExistsException;
+import org.jspecify.annotations.NonNull;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.jspecify.annotations.NonNull;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.util.UrlPathHelper;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+@Order(1)
 @RestControllerAdvice
 public class CustomRestGlobalExceptionHandling {
 
@@ -49,6 +52,7 @@ public class CustomRestGlobalExceptionHandling {
       InvalidTimestampException.class,
       MissingSignatureException.class,
       OrganizationIdMismatchException.class,
+      SignatureVerificationException.class,
       IllegalArgumentException.class
   })
   public ResponseEntity<ApiError> handleBadRequest(
@@ -81,7 +85,7 @@ public class CustomRestGlobalExceptionHandling {
 
   @ExceptionHandler({
       CertificateVerificationException.class,
-      SignatureVerificationException.class
+      InvalidSignatureException.class
   })
   public ResponseEntity<ApiError> handleUnauthorized(
       final Exception ex,
